@@ -1,0 +1,26 @@
+@if (Words.Count > 0)
+{
+    <div class="card border-light-subtle bg-light mt-2">
+        <div class="card-body py-2 px-3">
+            <div class="small fw-semibold text-secondary mb-2">
+                <i class="bi bi-soundwave me-1"></i>Đánh giá phát âm (Pronunciation)
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                @foreach (var item in Words)
+                {
+                    <div class="badge rounded-3 px-2 py-1 text-start @item.GetBadgeCssClass()">
+                        <div class="fw-semibold">@item.Word <span class="opacity-75">(@item.Score%)</span></div>
+                        @if (!string.IsNullOrWhiteSpace(item.Ipa))
+                        {
+                            <div class="fw-normal small opacity-75">@item.Ipa</div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public List<PronunciationWordModel> Words { get; set; } = [];
+}

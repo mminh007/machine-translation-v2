@@ -1,0 +1,97 @@
+@inject IJSRuntime JS
+
+@if (Message.Role == "user")
+{
+    <div class="d-flex justify-content-end mb-3">
+        <div class="bubble-user px-3 py-2 shadow-sm">
+            <div class="white-space-pre-wrap">@Message.ContentText</div>
+        </div>
+    </div>
+}
+else
+{
+    <div class="d-flex justify-content-start mb-3">
+        <div class="w-100" style="max-width: 85%;">
+            @if (!string.IsNullOrWhiteSpace(Message.StatusLabel))
+            {
+                <StatusIndicator Label="@Message.StatusLabel" />
+            }
+
+            @if (!string.IsNullOrEmpty(Message.ContentText) || Message.IsStreaming)
+            {
+                <div class="bubble-assistant @(Message.IsBlocked ? "bubble-blocked" : "") px-3 py-2 shadow-sm">
+                    @if (Message.IsBlocked)
+                    {
+                        <div class="small fw-semibold text-warning-emphasis mb-1">
+                            <i class="bi bi-shield-exclamation me-1"></i>Guardrail Notice (@Message.BlockCategory)
+                        </div>
+                    }
+
+                    <div class="@(Message.IsStreaming && !string.IsNullOrEmpty(Message.ContentText) ? "typing-cursor" : "")"
+                         style="white-space: pre-wrap;">@Message.ContentText</div>
+
+                    @if (!Message.IsBlocked && (!string.IsNullOrWhiteSpace(Message.TtsAudioKey) || !string.IsNullOrWhiteSpace(Message.VietnameseHint)))
+                    {
+                        <div class="d-flex flex-wrap align-items-center gap-2 mt-2 pt-2 border-top">
+                            @if (!string.IsNullOrWhiteSpace(Message.TtsAudioKey))
+                            {
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-secondary"
+                                        @onclick="PlaySampleAsync">
+                                    <i class="bi bi-volume-up-fill me-1"></i>Nghe giọng mẫu
+                                </button>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(Message.VietnameseHint))
+                            {
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-info"
+                                        @onclick="ToggleVietnameseHint">
+                                    <i class="bi bi-translate me-1"></i>
+                                    @(Message.IsVietnameseHintVisible ? "Ẩn gợi ý tiếng Việt" : "Xem gợi ý tiếng Việt")
+                                </button>
+                            }
+                        </div>
+                    }
+
+                    @if (Message.IsVietnameseHintVisible && !string.IsNullOrWhiteSpace(Message.VietnameseHint))
+                    {
+                        <div class="alert alert-info py-2 px-3 mt-2 mb-0 small">
+                            <strong>Nghĩa tiếng Việt:</strong> @Message.VietnameseHint
+                        </div>
+                    }
+                </div>
+            }
+
+            <CorrectionCardView Card="@Message.CorrectionCard" />
+            <PronunciationBadgeView Words="@Message.PronunciationWords" />
+
+            @if (IsLatestAssistantMessage)
+            {
+                <SuggestedRepliesBar Suggestions="@Message.SuggestedReplies"
+                                     Disabled="@DisableActions"
+                                     OnSelect="OnSuggestionClick" />
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public ChatMessageViewModel Message { get; set; } = default!;
+    [Parameter] public bool IsLatestAssistantMessage { get; set; }
+    [Parameter] public bool DisableActions { get; set; }
+    [Parameter] public EventCallback<string> OnSuggestionClick { get; set; }
+
+    private void ToggleVietnameseHint()
+    {
+        Message.IsVietnameseHintVisible = !Message.IsVietnameseHintVisible;
+    }
+
+    private async Task PlaySampleAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Message.TtsAudioKey))
+        {
+            return;
+        }
+        await JS.InvokeVoidAsync("langsChat.playAudio", $"/media/{Uri.EscapeDataString(Message.TtsAudioKey)}");
+    }
+}

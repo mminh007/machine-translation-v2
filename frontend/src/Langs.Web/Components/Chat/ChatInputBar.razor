@@ -1,0 +1,77 @@
+<div class="bg-white border rounded-4 p-3 shadow-sm">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Voice input mode">
+            <button type="button"
+                    class="btn @(AudioMode == "ptt" ? "btn-primary" : "btn-outline-secondary")"
+                    @onclick='() => AudioMode = "ptt"'>
+                <i class="bi bi-mic-fill me-1"></i>Push-to-Talk
+            </button>
+            <button type="button"
+                    class="btn @(AudioMode == "vad" ? "btn-primary" : "btn-outline-secondary")"
+                    @onclick='() => AudioMode = "vad"'>
+                <i class="bi bi-broadcast me-1"></i>Hands-free Auto VAD
+            </button>
+        </div>
+        <span class="badge bg-secondary-subtle text-secondary-emphasis">
+            <i class="bi bi-clock-history me-1"></i>Voice Pipeline: Phase 2 (AudioWorklet + Silero VAD)
+        </span>
+    </div>
+
+    <div class="d-flex gap-2 align-items-end">
+        <button type="button"
+                class="btn btn-outline-secondary"
+                disabled
+                title="Voice input will be enabled in Phase 2 after Text Chat stabilization">
+            <i class="bi @(AudioMode == "ptt" ? "bi-mic" : "bi-soundwave")"></i>
+        </button>
+
+        <textarea class="form-control"
+                  rows="2"
+                  placeholder="Nhập câu tiếng Anh để trò chuyện hoặc nhập tiếng Việt cần dịch... (Enter để gửi, Shift+Enter xuống dòng)"
+                  @bind="InputText"
+                  @bind:event="oninput"
+                  @onkeydown="HandleKeyDown"
+                  disabled="@IsSending"></textarea>
+
+        <button type="button"
+                class="btn btn-primary px-3"
+                disabled="@(IsSending || string.IsNullOrWhiteSpace(InputText))"
+                @onclick="SubmitAsync">
+            @if (IsSending)
+            {
+                <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            }
+            else
+            {
+                <i class="bi bi-send-fill"></i>
+            }
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public bool IsSending { get; set; }
+    [Parameter] public EventCallback<string> OnSendText { get; set; }
+
+    private string InputText { get; set; } = string.Empty;
+    private string AudioMode { get; set; } = "ptt";
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey && !IsSending)
+        {
+            await SubmitAsync();
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        var text = InputText.Trim();
+        if (string.IsNullOrEmpty(text) || IsSending)
+        {
+            return;
+        }
+        InputText = string.Empty;
+        await OnSendText.InvokeAsync(text);
+    }
+}

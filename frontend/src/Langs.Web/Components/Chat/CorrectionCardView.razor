@@ -1,0 +1,28 @@
+@if (Card is not null)
+{
+    <div class="card border-warning-subtle bg-warning-subtle bg-opacity-25 mt-2 shadow-sm">
+        <div class="card-body py-2 px-3 small">
+            <div class="fw-semibold text-warning-emphasis mb-1">
+                <i class="bi bi-pencil-square me-1"></i>Sửa lỗi ngữ pháp &amp; Diễn đạt tự nhiên
+            </div>
+            <div class="mb-1">
+                <span class="text-muted">Câu bạn nói:</span>
+                <span class="text-danger text-decoration-line-through ms-1">@Card.OriginalText</span>
+            </div>
+            <div class="mb-1">
+                <span class="text-muted">Câu chuẩn / tự nhiên hơn:</span>
+                <span class="text-success fw-semibold ms-1">@Card.NaturalText</span>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(Card.ExplanationVi))
+            {
+                <div class="text-secondary mt-1">
+                    <i class="bi bi-info-circle me-1"></i>@Card.ExplanationVi
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public CorrectionCardModel? Card { get; set; }
+}

@@ -1,0 +1,207 @@
+@page "/"
+@attribute [Authorize]
+@rendermode InteractiveServer
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject BackendApiClient ApiClient
+@inject TutorGrpcClient GrpcClient
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<div class="chat-shell mx-auto py-2">
+    <div class="d-flex align-items-center justify-content-between bg-white border rounded-3 px-3 py-2 mb-2 shadow-sm">
+        <div>
+            <div class="fw-semibold small text-dark">
+                <i class="bi bi-chat-dots-fill text-primary me-1"></i>
+                @(CurrentConversation?.Title ?? "English Practice")
+            </div>
+            <div class="text-muted" style="font-size: 0.75rem;">
+                Translate &amp; Daily Talk • Ultra-Low Latency gRPC Streaming
+            </div>
+        </div>
+        <button type="button"
+                class="btn btn-sm btn-outline-primary"
+                disabled="@(IsSending || IsLoading)"
+                @onclick="StartNewConversationAsync">
+            <i class="bi bi-plus-lg me-1"></i>Cuộc trò chuyện mới
+        </button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ErrorBanner))
+    {
+        <div class="alert alert-danger py-2 px-3 small mb-2 d-flex justify-content-between align-items-center">
+            <span>@ErrorBanner</span>
+            <button type="button" class="btn-close btn-sm" @onclick="() => ErrorBanner = null"></button>
+        </div>
+    }
+
+    <div class="chat-messages-scroll" @ref="_scrollContainer">
+        @if (IsLoading)
+        {
+            <div class="text-center text-muted py-5 small">
+                <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                Đang tải hội thoại...
+            </div>
+        }
+        else if (Messages.Count == 0)
+        {
+            <div class="text-center text-muted py-5">
+                <i class="bi bi-stars fs-2 text-primary d-block mb-2"></i>
+                <div class="fw-semibold mb-1">Chào mừng bạn đến với langs!</div>
+                <div class="small">
+                    Hãy gõ câu tiếng Việt để nhờ dịch tự nhiên, hoặc trò chuyện bằng tiếng Anh để được sửa lỗi tức thì.
+                </div>
+            </div>
+        }
+        else
+        {
+            var latestAssistant = Messages.LastOrDefault(m => m.Role == "assistant");
+            @foreach (var msg in Messages)
+            {
+                <MessageBubble @key="msg.Id"
+                               Message="msg"
+                               IsLatestAssistantMessage="ReferenceEquals(msg, latestAssistant)"
+                               DisableActions="IsSending"
+                               OnSuggestionClick="SendMessageAsync" />
+            }
+        }
+    </div>
+
+    <div class="pt-2">
+        <ChatInputBar IsSending="IsSending" OnSendText="SendMessageAsync" />
+    </div>
+</div>
+
+@code {
+    private ElementReference _scrollContainer;
+    private string _accessToken = string.Empty;
+    private ConversationDto? CurrentConversation { get; set; }
+    private List<ChatMessageViewModel> Messages { get; set; } = [];
+    private bool IsLoading { get; set; } = true;
+    private bool IsSending { get; set; }
+    private string? ErrorBanner { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        _accessToken = authState.User.FindFirst("access_token")?.Value ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(_accessToken))
+        {
+            Navigation.NavigateTo("/login", forceLoad: true);
+            return;
+        }
+
+        try
+        {
+            CurrentConversation = await ApiClient.GetOrCreateLatestConversationAsync(_accessToken);
+            if (CurrentConversation is not null)
+            {
+                var history = await ApiClient.GetMessagesAsync(_accessToken, CurrentConversation.Id);
+                Messages = history.Select(ChatTurnStateReducer.FromHistoryDto).ToList();
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorBanner = $"Không thể kết nối Backend: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task StartNewConversationAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_accessToken) || IsSending)
+        {
+            return;
+        }
+        ErrorBanner = null;
+        var created = await ApiClient.CreateConversationAsync(_accessToken, $"Practice {DateTime.Now:HH:mm}");
+        if (created is not null)
+        {
+            CurrentConversation = created;
+            Messages.Clear();
+        }
+    }
+
+    private async Task SendMessageAsync(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || IsSending)
+        {
+            return;
+        }
+
+        if (CurrentConversation is null)
+        {
+            CurrentConversation = await ApiClient.CreateConversationAsync(_accessToken, text[..Math.Min(60, text.Length)]);
+            if (CurrentConversation is null)
+            {
+                ErrorBanner = "Không thể khởi tạo phiên hội thoại mới.";
+                return;
+            }
+        }
+
+        ErrorBanner = null;
+        IsSending = true;
+
+        var userVm = new ChatMessageViewModel
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Role = "user",
+            ContentText = text,
+        };
+        var assistantVm = new ChatMessageViewModel
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Role = "assistant",
+            IsStreaming = true,
+            StatusLabel = "Reading...",
+        };
+
+        Messages.Add(userVm);
+        Messages.Add(assistantVm);
+        await ScrollToBottomSafeAsync();
+
+        try
+        {
+            await foreach (var evt in GrpcClient.StreamTextChatAsync(_accessToken, CurrentConversation.Id, text))
+            {
+                ChatTurnStateReducer.Apply(assistantVm, evt);
+                await InvokeAsync(StateHasChanged);
+                await ScrollToBottomSafeAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            assistantVm.StatusLabel = null;
+            assistantVm.IsStreaming = false;
+            if (string.IsNullOrWhiteSpace(assistantVm.ContentText))
+            {
+                assistantVm.IsBlocked = true;
+                assistantVm.BlockCategory = "STREAM_ERROR";
+                assistantVm.ContentText = $"Lỗi luồng gRPC: {ex.Message}";
+            }
+        }
+        finally
+        {
+            assistantVm.StatusLabel = null;
+            assistantVm.IsStreaming = false;
+            IsSending = false;
+            await InvokeAsync(StateHasChanged);
+            await ScrollToBottomSafeAsync();
+        }
+    }
+
+    private async Task ScrollToBottomSafeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("langsChat.scrollToBottom", _scrollContainer);
+        }
+        catch
+        {
+            // Ignore pre-render or disconnected JSInterop calls
+        }
+    }
+}

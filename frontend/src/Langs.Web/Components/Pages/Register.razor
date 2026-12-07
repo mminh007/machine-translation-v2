@@ -1,0 +1,63 @@
+@page "/register"
+@attribute [AllowAnonymous]
+
+<div class="container py-5">
+    <div class="row justify-content-center">
+        <div class="col-md-6 col-lg-5">
+            <div class="card shadow-sm border-0 rounded-4">
+                <div class="card-body p-4">
+                    <div class="text-center mb-4">
+                        <i class="bi bi-person-plus-fill fs-1 text-primary"></i>
+                        <h4 class="fw-bold mt-2 mb-1">Tạo tài khoản học tiếng Anh</h4>
+                        <p class="text-muted small mb-0">Lưu hồ sơ trình độ và lịch sử hội thoại theo tài khoản</p>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+                    {
+                        <div class="alert alert-danger small py-2" role="alert">
+                            @ErrorMessage
+                        </div>
+                    }
+
+                    <form method="post" action="/auth/register-submit">
+                        <div class="mb-3">
+                            <label for="displayName" class="form-label small fw-semibold">Tên hiển thị</label>
+                            <input id="displayName" name="displayName" type="text" class="form-control" required maxlength="120" placeholder="Minh" />
+                        </div>
+                        <div class="mb-3">
+                            <label for="email" class="form-label small fw-semibold">Email</label>
+                            <input id="email" name="email" type="email" class="form-control" required placeholder="you@example.com" />
+                        </div>
+                        <div class="mb-3">
+                            <label for="password" class="form-label small fw-semibold">Mật khẩu (tối thiểu 6 ký tự)</label>
+                            <input id="password" name="password" type="password" class="form-control" required minlength="6" />
+                        </div>
+                        <div class="mb-3">
+                            <label for="cefrLevel" class="form-label small fw-semibold">Trình độ hiện tại (CEFR)</label>
+                            <select id="cefrLevel" name="cefrLevel" class="form-select">
+                                <option value="A1">A1 — Mới bắt đầu</option>
+                                <option value="A2" selected>A2 — Cơ bản</option>
+                                <option value="B1">B1 — Trung cấp</option>
+                                <option value="B2">B2 — Trung cao cấp</option>
+                                <option value="C1">C1 — Nâng cao</option>
+                                <option value="C2">C2 — Thành thạo</option>
+                            </select>
+                        </div>
+                        <button type="submit" class="btn btn-primary w-100 fw-semibold">
+                            Đăng ký &amp; Bắt đầu học
+                        </button>
+                    </form>
+
+                    <div class="text-center mt-3 small">
+                        Đã có tài khoản? <a href="/login" class="text-decoration-none fw-semibold">Đăng nhập</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? ErrorMessage { get; set; }
+}

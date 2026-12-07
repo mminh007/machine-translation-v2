@@ -1,0 +1,11 @@
+@if (!string.IsNullOrWhiteSpace(Label))
+{
+    <div class="d-inline-flex align-items-center gap-2 px-3 py-2 rounded-3 bg-white border shadow-sm text-secondary small mb-2">
+        <span class="spinner-grow spinner-grow-sm text-primary" role="status" aria-hidden="true"></span>
+        <span class="fw-medium">@Label</span>
+    </div>
+}
+
+@code {
+    [Parameter] public string? Label { get; set; }
+}
