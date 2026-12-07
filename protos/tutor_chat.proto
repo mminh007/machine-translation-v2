@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package langs.tutor.v1;
+
+option csharp_namespace = "Langs.Web.Grpc";
+
+service TutorChatService {
+  rpc StreamTextChat(TextChatRequest) returns (stream ChatStreamEvent);
+  rpc StreamVoiceChat(stream VoiceChunkRequest) returns (stream ChatStreamEvent);
+}
+
+message TextChatRequest {
+  string conversation_id = 1;
+  string message_text = 2;
+  string target_language = 3;
+}
+
+message VoiceChunkRequest {
+  string conversation_id = 1;
+  bytes audio_data = 2;
+  int32 sample_rate = 3;
+  bool is_end_of_utterance = 4;
+  string codec = 5;
+}
+
+enum AgentProcessState {
+  AGENT_PROCESS_STATE_UNSPECIFIED = 0;
+  READING = 1;
+  THINKING = 2;
+  ANALYZING = 3;
+}
+
+message StatusUpdate {
+  AgentProcessState state = 1;
+  string label = 2;
+}
+
+message MainBubbleChunk {
+  string message_id = 1;
+  string delta_text = 2;
+  bool is_final = 3;
+}
+
+message TtsAudioReady {
+  string message_id = 1;
+  string audio_key = 2;
+  string audio_url = 3;
+}
+
+message CorrectionCard {
+  string original_text = 1;
+  string natural_text = 2;
+  string explanation_vi = 3;
+}
+
+message PronunciationWord {
+  string word = 1;
+  int32 score = 2;
+  string level = 3;
+  string ipa = 4;
+}
+
+message PedagogyMetadata {
+  string message_id = 1;
+  string vietnamese_hint = 2;
+  bool has_mistake = 3;
+  CorrectionCard correction = 4;
+  repeated PronunciationWord pronunciation_words = 5;
+  repeated string suggested_replies = 6;
+}
+
+message GuardrailBlock {
+  string message_id = 1;
+  string standard_message = 2;
+  string category = 3;
+}
+
+message ChatStreamEvent {
+  string conversation_id = 1;
+  int64 timestamp_ms = 2;
+  oneof payload {
+    StatusUpdate status = 10;
+    MainBubbleChunk bubble_chunk = 11;
+    TtsAudioReady tts_ready = 12;
+    PedagogyMetadata pedagogy = 13;
+    GuardrailBlock guardrail_block = 14;
+  }
+}
