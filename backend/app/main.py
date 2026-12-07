@@ -83,6 +83,9 @@ def create_app(
             yield
         finally:
             await grpc_server.stop(grace=2)
+            close_fn = getattr(engine, "close", None)
+            if callable(close_fn):
+                await close_fn()
             await token_cache.close()
             await db.dispose()
 
