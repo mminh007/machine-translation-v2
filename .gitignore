@@ -1,0 +1,31 @@
+# AI Agent & Local Dev Workflow (project-init)
+.dev/
+AGENTS.md
+.agents/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+*.db
+.local_storage/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# .NET / Blazor
+[Bb]in/
+[Oo]bj/
+.vs/
+TestResults/
+appsettings.Development.json
+
+# OS & Logs
+*.log
+.DS_Store
+Thumbs.db
