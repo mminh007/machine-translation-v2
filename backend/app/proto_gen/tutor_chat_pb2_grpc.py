@@ -5,7 +5,7 @@ import warnings
 
 from . import tutor_chat_pb2 as tutor__chat__pb2
 
-GRPC_GENERATED_VERSION = '1.86.0'
+GRPC_GENERATED_VERSION = '1.81.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
