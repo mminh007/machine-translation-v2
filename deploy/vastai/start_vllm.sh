@@ -19,5 +19,4 @@ vllm serve "$MODEL" \
   --max-model-len "$MAX_LEN" \
   --gpu-memory-utilization "$GPU_UTIL" \
   --enable-prefix-caching \
-  --guided-decoding-backend xgrammar \
   --served-model-name "$MODEL" "$(basename "$MODEL")"
