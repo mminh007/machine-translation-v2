@@ -14,7 +14,7 @@ flowchart LR
     Web <-->|"REST JSON (Auth / History / Media)"| Backend
     Backend <--> Graph["ai_graph/ (Fast LangGraph + 3-Layer Guardrails)"]
     Backend <--> Store["PostgreSQL / Redis / MinIO (or Local Fallbacks)"]
-    Graph <--> VastAI["Vast.ai RTX 3090 (vLLM 14B-AWQ + Kokoro-82M)"]
+    Graph <--> VastAI["Vast.ai RTX 3090 (vLLM 14B-AWQ + VieNeu-TTS VI/EN)"]
 ```
 
 | Boundary / Interface | Direction | Contract / Protocol |
@@ -22,7 +22,7 @@ flowchart LR
 | Browser <-> Blazor Web Server | Bidirectional | SignalR + HTML/Bootstrap 5 + minimal Vanilla JS interop (`chat-interop.js`) |
 | Blazor Web Server <-> Python Backend | Bidirectional | `protos/tutor_chat.proto` (`TutorChatService.StreamTextChat` over persistent HTTP/2 `GrpcChannel`) & FastAPI REST (`/api/v1/*`) |
 | Python Backend <-> AI Graph | In-process Async | `TutorEngineProtocol` (`LangsTutorEngine`) yielding `StatusEvent`, `BubbleDeltaEvent`, `TtsReadyEvent`, `PedagogyEvent`, `GuardrailBlockEvent` |
-| AI Graph <-> Vast.ai GPU Worker | Outbound HTTP/2 | OpenAI-compatible vLLM API (`Qwen/Qwen2.5-14B-Instruct-AWQ`, `--enable-prefix-caching`, `--guided-decoding-backend xgrammar`) & Kokoro-82M TTS HTTP API |
+| AI Graph <-> Vast.ai GPU Worker | Outbound HTTP | OpenAI-compatible vLLM API (`Qwen/Qwen2.5-14B-Instruct-AWQ`, `--enable-prefix-caching`) & bilingual `VieNeu-TTS` (VI+EN) FastAPI server (`deploy/vastai/tts_server.py`) |
 
 ---
 
@@ -47,7 +47,7 @@ flowchart LR
 4. `TutorChatServicer` verifies conversation ownership, persists the user `Message`, loads up to the 8 most recent unblocked turns, and invokes `LangsTutorEngine.stream_text_turn`.
 5. `ai_graph` emits `READING`, runs **Layer 1 Input Guardrails** (`PROMPT_INJECTION_SYSTEM_PROBE`, `CYBERCRIME_ILLEGAL_ACT`, `NSFW_TOXIC_UNSAFE`, `SENSITIVE_PII` — distinguishing exploit requests from objective translation mentions) and **Layer 2 5-way Content Router** (`TRANSLATE`, `DAILY_TALK`, `LANGUAGE_QA`, `OFF_TOPIC_TASK`, `SENSITIVE_TOPIC`). Blocked inputs immediately return a static standard message at `0` 14B LLM tokens.
 6. Allowed inputs emit `THINKING` and fan out concurrently via `asyncio.create_task`:
-   - **Branch A:** Streams primary reply tokens live (guarded by **Layer 3 `OutputStreamGuard`**), then synthesizes sample WAV audio via `Kokoro-82M` and caches it in `AudioStore` (15-min hot RAM cache + MinIO/local disk).
+   - **Branch A:** Streams primary reply tokens live (guarded by **Layer 3 `OutputStreamGuard`**), then synthesizes sample WAV audio via bilingual `VieNeu-TTS` (`POST /v1/audio/speech`) and caches it in `AudioStore` (15-min hot RAM cache + MinIO/local disk).
    - **Branch B:** Generates structured `PedagogySchema` (`vietnamese_hint`, `has_mistake`, `correction_card`, `suggested_replies`) via vLLM `xgrammar` guided JSON.
 7. Blazor `ChatTurnStateReducer` applies each `ChatStreamEvent` to render `Reading...`/`Thinking...`, streaming text bubbles, TTS replay button, hidden-by-default Vietnamese hint toggle, `CorrectionCardView`, `PronunciationBadgeView`, and clickable `SuggestedRepliesBar`.
 

@@ -3,7 +3,7 @@
 Ultra-low-latency English learning and translation assistant built with a 3-part architecture:
 
 1. **Web UI (`frontend/`):** ASP.NET Core Blazor Web App (.NET 9 Interactive Server) + Bootstrap 5 + HTML/CSS (zero jQuery), communicating with Python over persistent HTTP/2 gRPC streaming and REST.
-2. **AI Graph (`ai_graph/`):** Directed Fast LangGraph with parallel fan-out, 3-layer Guardrails, 5-way Content & Intent Router, structured Pydantic/Guided JSON output, and Vast.ai RTX 3090 (`Qwen2.5-14B-Instruct-AWQ` + `Kokoro-82M` TTS) deployment scripts.
+2. **AI Graph (`ai_graph/`):** Directed Fast LangGraph with parallel fan-out, 3-layer Guardrails, 5-way Content & Intent Router, structured Pydantic/Guided JSON output, and Vast.ai RTX 3090 (`Qwen2.5-14B-Instruct-AWQ` + bilingual VI/EN `VieNeu-TTS`) deployment scripts.
 3. **Backend (`backend/`):** Unified FastAPI (Auth, Profile, Conversations, Media) + `grpc.aio` Streaming Server backed by PostgreSQL, Redis, and MinIO (with zero-daemon SQLite/in-memory/disk fallbacks for local dev & CI).
 
 ## Repository Layout
@@ -25,7 +25,7 @@ frontend/
   tests/Langs.Web.Tests/           # xUnit state reducer & badge tests
 deploy/
   docker-compose.infra.yml         # PostgreSQL 16, Redis 7, MinIO
-  vastai/                          # RTX 3090 vLLM (14B-AWQ + xgrammar) & Kokoro-82M TTS
+  vastai/                          # RTX 3090 vLLM (14B-AWQ) & bilingual VI/EN VieNeu-TTS
 docs/
   README.md
   architecture.md

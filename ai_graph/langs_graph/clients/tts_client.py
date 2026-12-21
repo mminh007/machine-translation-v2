@@ -38,12 +38,17 @@ class MockTtsClient:
 
 
 class KokoroTtsClient:
-    """Async HTTP/2 client for Kokoro-82M TTS deployed on Vast.ai."""
+    """Async HTTP client for OpenAI-compatible TTS deployed on Vast.ai (VieNeu-TTS / Kokoro)."""
 
-    def __init__(self, endpoint_url: str, voice: str = "af_heart") -> None:
+    def __init__(
+        self,
+        endpoint_url: str,
+        voice: str = "af_heart",
+        timeout: float = 15.0,
+    ) -> None:
         self._endpoint_url = endpoint_url.strip()
         self._voice = voice
-        self._client = httpx.AsyncClient(http2=True, timeout=5.0)
+        self._client = httpx.AsyncClient(timeout=timeout)
 
     async def synthesize(self, text: str) -> bytes | None:
         cleaned = (text or "").strip()
