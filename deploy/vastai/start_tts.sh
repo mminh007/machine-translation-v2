@@ -1,20 +1,32 @@
 #!/usr/bin/env bash
-# Native Kokoro-82M TTS server startup for Vast.ai RTX 3090 — no Docker
-# Run AFTER start_vllm.sh is healthy so VRAM allocation does not conflict.
+# Native bilingual (Vietnamese + English) VieNeu-TTS server startup for Vast.ai — no Docker.
+# Runs in an isolated CPU/ONNX virtualenv (/root/tts-venv) so it uses 0 MiB VRAM
+# and never conflicts with vLLM's Python/PyTorch environment.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${TTS_PORT:-8002}"
 HOST="${TTS_HOST:-0.0.0.0}"
-KOKORO_DIR="${KOKORO_DIR:-/root/Kokoro-FastAPI}"
+TTS_VENV="${TTS_VENV:-/root/tts-venv}"
 
-echo "[TTS] Starting Kokoro-82M on ${HOST}:${PORT}..."
-
-if [ ! -d "$KOKORO_DIR" ]; then
-  echo "[TTS] ERROR: $KOKORO_DIR not found."
-  echo "[TTS] Install once with: git clone https://github.com/remsky/Kokoro-FastAPI.git $KOKORO_DIR && cd $KOKORO_DIR && pip install -e ."
+if [ ! -f "$SCRIPT_DIR/tts_server.py" ]; then
+  echo "[TTS] ERROR: $SCRIPT_DIR/tts_server.py not found."
+  echo "[TTS] Upload both start_tts.sh and tts_server.py to the same directory (e.g. /root/)."
   exit 1
 fi
 
-cd "$KOKORO_DIR"
-export USE_GPU=true
-uvicorn api.src.main:app --host "$HOST" --port "$PORT"
+if ! command -v espeak-ng >/dev/null 2>&1; then
+  echo "[TTS] Installing system dependency: espeak-ng..."
+  apt-get update -qq
+  apt-get install -y -qq espeak-ng
+fi
+
+if [ ! -x "$TTS_VENV/bin/uvicorn" ]; then
+  echo "[TTS] Bootstrapping isolated virtualenv at $TTS_VENV (CPU/ONNX, 0 MiB VRAM)..."
+  python3 -m venv "$TTS_VENV"
+  "$TTS_VENV/bin/pip" install --no-cache-dir --upgrade pip
+  "$TTS_VENV/bin/pip" install --no-cache-dir vieneu fastapi uvicorn
+fi
+
+echo "[TTS] Starting VieNeu-TTS (VI + EN) on ${HOST}:${PORT}..."
+exec "$TTS_VENV/bin/uvicorn" tts_server:app --app-dir "$SCRIPT_DIR" --host "$HOST" --port "$PORT"
