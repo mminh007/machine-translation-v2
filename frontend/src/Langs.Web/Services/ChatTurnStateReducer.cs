@@ -13,7 +13,10 @@ public static class ChatTurnStateReducer
         switch (evt.PayloadCase)
         {
             case ChatStreamEvent.PayloadOneofCase.Status:
-                target.IsStreaming = true;
+                if (string.IsNullOrEmpty(target.ContentText))
+                {
+                    target.IsStreaming = true;
+                }
                 target.StatusLabel = string.IsNullOrWhiteSpace(evt.Status.Label)
                     ? MapStateLabel(evt.Status.State)
                     : evt.Status.Label;
@@ -45,7 +48,6 @@ public static class ChatTurnStateReducer
 
             case ChatStreamEvent.PayloadOneofCase.Pedagogy:
                 target.StatusLabel = null;
-                target.IsStreaming = false;
                 target.VietnameseHint = string.IsNullOrWhiteSpace(evt.Pedagogy.VietnameseHint)
                     ? null
                     : evt.Pedagogy.VietnameseHint;

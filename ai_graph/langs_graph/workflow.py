@@ -32,7 +32,12 @@ from langs_graph.guardrails.input_guardrail import RemoteGuardrailClient, evalua
 from langs_graph.guardrails.output_guardrail import OutputStreamGuard, is_safe_text
 from langs_graph.guardrails.templates import STANDARD_BLOCK_MESSAGES
 from langs_graph.memory.window import trim_history
-from langs_graph.schemas import PedagogySchema
+from langs_graph.schemas import (
+    CorrectionCardSchema,
+    GrammarAuditSchema,
+    PedagogySchema,
+    ReplyCompanionSchema,
+)
 
 
 class TutorGraphState(TypedDict, total=False):
@@ -204,60 +209,103 @@ class LangsTutorEngine:
 
         yield StatusEvent(state="THINKING", label="Thinking...")
 
-        queue: asyncio.Queue[TutorStreamEvent | None] = asyncio.Queue()
-        abort_event = asyncio.Event()
-
-        async def _run_branch_a() -> None:
-            guard = OutputStreamGuard()
-            try:
-                async for delta in self._llm.stream_primary_reply(
-                    user_text=user_text,
-                    category=category,
-                    cefr_level=cefr_level,
-                    history=trimmed_history,
-                ):
-                    if not guard.feed(delta):
-                        abort_event.set()
-                        await queue.put(
-                            GuardrailBlockEvent(
-                                message_id=message_id,
-                                standard_message=guard.block_message,
-                                category=guard.block_category,
-                            )
-                        )
-                        return
-                    await queue.put(BubbleDeltaEvent(message_id=message_id, delta_text=delta, is_final=False))
-
-                await queue.put(BubbleDeltaEvent(message_id=message_id, delta_text="", is_final=True))
-
-                full_reply = guard.accumulated_text.strip()
-                if full_reply and not abort_event.is_set():
-                    wav_bytes = await self._tts.synthesize(full_reply)
-                    if wav_bytes and not abort_event.is_set():
-                        audio_key = f"{message_id}.wav"
-                        audio_url = await save_audio(audio_key, wav_bytes)
-                        await queue.put(
-                            TtsReadyEvent(
-                                message_id=message_id,
-                                audio_key=audio_key,
-                                audio_url=audio_url,
-                            )
-                        )
-            except Exception:
-                if not abort_event.is_set():
-                    await queue.put(BubbleDeltaEvent(message_id=message_id, delta_text="", is_final=True))
-
-        async def _run_branch_b() -> None:
-            try:
-                pedagogy = await self._llm.generate_pedagogy(
-                    user_text=user_text,
-                    assistant_reply="",
-                    category=category,
-                    cefr_level=cefr_level,
-                    history=trimmed_history,
-                )
-                if abort_event.is_set():
+        # Stage 1: Dedicate 100% GPU priority to streaming the primary reply
+        guard = OutputStreamGuard()
+        try:
+            async for delta in self._llm.stream_primary_reply(
+                user_text=user_text,
+                category=category,
+                cefr_level=cefr_level,
+                history=trimmed_history,
+            ):
+                if not guard.feed(delta):
+                    yield GuardrailBlockEvent(
+                        message_id=message_id,
+                        standard_message=guard.block_message,
+                        category=guard.block_category,
+                    )
                     return
+                yield BubbleDeltaEvent(message_id=message_id, delta_text=delta, is_final=False)
+
+            yield BubbleDeltaEvent(message_id=message_id, delta_text="", is_final=True)
+        except Exception:
+            yield BubbleDeltaEvent(message_id=message_id, delta_text="", is_final=True)
+            return
+
+        full_reply = guard.accumulated_text.strip()
+        if not full_reply:
+            return
+
+        # Stage 2: Concurrent post-reply fan-out (CPU TTS || GPU Grammar Auditor || GPU Reply Companion)
+        stage2_queue: asyncio.Queue[TutorStreamEvent | None] = asyncio.Queue()
+
+        async def _run_tts() -> None:
+            try:
+                wav_bytes = await self._tts.synthesize(full_reply)
+                if wav_bytes:
+                    audio_key = f"{message_id}.wav"
+                    audio_url = await save_audio(audio_key, wav_bytes)
+                    await stage2_queue.put(
+                        TtsReadyEvent(
+                            message_id=message_id,
+                            audio_key=audio_key,
+                            audio_url=audio_url,
+                        )
+                    )
+            except Exception:
+                return
+
+        async def _run_pedagogy() -> None:
+            try:
+                has_specialists = hasattr(self._llm, "analyze_grammar") and hasattr(
+                    self._llm, "generate_reply_companion"
+                )
+                if has_specialists:
+                    grammar_res, companion_res = await asyncio.gather(
+                        self._llm.analyze_grammar(
+                            user_text=user_text,
+                            category=category,
+                            cefr_level=cefr_level,
+                            history=trimmed_history,
+                        ),
+                        self._llm.generate_reply_companion(
+                            user_text=user_text,
+                            assistant_reply=full_reply,
+                            category=category,
+                            cefr_level=cefr_level,
+                            history=trimmed_history,
+                        ),
+                        return_exceptions=True,
+                    )
+                    if isinstance(grammar_res, BaseException) and isinstance(
+                        companion_res, BaseException
+                    ):
+                        return
+                    grammar = (
+                        GrammarAuditSchema(has_mistake=False, correction_card=None)
+                        if isinstance(grammar_res, BaseException)
+                        else grammar_res
+                    )
+                    companion = (
+                        ReplyCompanionSchema(vietnamese_hint="", suggested_replies=[])
+                        if isinstance(companion_res, BaseException)
+                        else companion_res
+                    )
+                    pedagogy = PedagogySchema(
+                        vietnamese_hint=companion.vietnamese_hint,
+                        has_mistake=grammar.has_mistake,
+                        correction_card=grammar.correction_card,
+                        suggested_replies=companion.suggested_replies,
+                    )
+                else:
+                    pedagogy = await self._llm.generate_pedagogy(
+                        user_text=user_text,
+                        assistant_reply=full_reply,
+                        category=category,
+                        cefr_level=cefr_level,
+                        history=trimmed_history,
+                    )
+
                 sanitized = _sanitize_pedagogy(pedagogy)
                 correction = (
                     CorrectionItem(
@@ -268,7 +316,7 @@ class LangsTutorEngine:
                     if sanitized.correction_card is not None
                     else None
                 )
-                await queue.put(
+                await stage2_queue.put(
                     PedagogyEvent(
                         message_id=message_id,
                         vietnamese_hint=sanitized.vietnamese_hint,
@@ -280,24 +328,31 @@ class LangsTutorEngine:
             except Exception:
                 return
 
-        async def _supervisor() -> None:
-            task_a = asyncio.create_task(_run_branch_a())
-            task_b = asyncio.create_task(_run_branch_b())
-            await task_a
-            if abort_event.is_set() and not task_b.done():
-                task_b.cancel()
-            await asyncio.gather(task_b, return_exceptions=True)
-            await queue.put(None)
+        async def _stage2_supervisor() -> None:
+            tts_task = asyncio.create_task(_run_tts())
+            ped_task = asyncio.create_task(_run_pedagogy())
+            try:
+                await asyncio.gather(tts_task, ped_task, return_exceptions=True)
+            except asyncio.CancelledError:
+                for t in (tts_task, ped_task):
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(tts_task, ped_task, return_exceptions=True)
+                raise
+            finally:
+                await stage2_queue.put(None)
 
-        supervisor_task = asyncio.create_task(_supervisor())
+        supervisor_task = asyncio.create_task(_stage2_supervisor())
         try:
             while True:
-                item = await queue.get()
+                item = await stage2_queue.get()
                 if item is None:
                     break
                 yield item
         finally:
-            await supervisor_task
+            if not supervisor_task.done():
+                supervisor_task.cancel()
+            await asyncio.gather(supervisor_task, return_exceptions=True)
 
     async def close(self) -> None:
         await self._llm.close()
@@ -307,18 +362,32 @@ class LangsTutorEngine:
 
 
 def _sanitize_pedagogy(schema: PedagogySchema) -> PedagogySchema:
-    hint = schema.vietnamese_hint if is_safe_text(schema.vietnamese_hint) else ""
-    safe_replies = [r for r in schema.suggested_replies if is_safe_text(r)][:3]
-    card = schema.correction_card
-    if card is not None and not (
-        is_safe_text(card.original_text)
-        and is_safe_text(card.natural_text)
-        and is_safe_text(card.explanation_vi)
-    ):
-        card = None
+    hint = schema.vietnamese_hint.strip() if is_safe_text(schema.vietnamese_hint) else ""
+    safe_replies = [
+        cleaned
+        for r in schema.suggested_replies
+        if (cleaned := r.strip()) and is_safe_text(cleaned)
+    ][:3]
+    card = schema.correction_card if schema.has_mistake else None
+    if card is not None:
+        orig = card.original_text.strip()
+        nat = card.natural_text.strip()
+        expl = card.explanation_vi.strip()
+        if (
+            not (orig and nat and expl)
+            or orig == nat
+            or not (is_safe_text(orig) and is_safe_text(nat) and is_safe_text(expl))
+        ):
+            card = None
+        else:
+            card = CorrectionCardSchema(
+                original_text=orig,
+                natural_text=nat,
+                explanation_vi=expl,
+            )
     return PedagogySchema(
         vietnamese_hint=hint,
-        has_mistake=schema.has_mistake and card is not None,
+        has_mistake=card is not None,
         correction_card=card,
         suggested_replies=safe_replies,
     )

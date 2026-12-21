@@ -114,4 +114,28 @@ public class ChatTurnStateReducerTests
         Assert.Empty(vm.SuggestedReplies);
         Assert.Null(vm.CorrectionCard);
     }
+
+    [Fact]
+    public void PedagogyAndPostBubbleStatus_DoNotCorruptBubbleStreamingFlag()
+    {
+        var streamingVm = new ChatMessageViewModel { IsStreaming = true, ContentText = "Partial " };
+        ChatTurnStateReducer.Apply(streamingVm, new ChatStreamEvent
+        {
+            Pedagogy = new PedagogyMetadata { MessageId = "m-3", VietnameseHint = "Tạm" }
+        });
+        Assert.True(streamingVm.IsStreaming);
+
+        ChatTurnStateReducer.Apply(streamingVm, new ChatStreamEvent
+        {
+            BubbleChunk = new MainBubbleChunk { MessageId = "m-3", DeltaText = "done.", IsFinal = true }
+        });
+        Assert.False(streamingVm.IsStreaming);
+
+        ChatTurnStateReducer.Apply(streamingVm, new ChatStreamEvent
+        {
+            Status = new StatusUpdate { State = AgentProcessState.Analyzing, Label = "Analyzing..." }
+        });
+        Assert.False(streamingVm.IsStreaming);
+        Assert.Equal("Analyzing...", streamingVm.StatusLabel);
+    }
 }

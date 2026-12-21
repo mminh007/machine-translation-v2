@@ -44,6 +44,36 @@ _LANGUAGE_QA_PATTERNS = [
     re.compile(r"\b(ngữ\s+pháp|grammar|phân\s+biệt|difference\s+between|khi\s+nào\s+dùng|thì\s+quá\s+khứ|present\s+perfect|preposition|phát\s+âm)\b", re.IGNORECASE),
 ]
 
+_VI_DIACRITIC_RE = re.compile(
+    r"[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]",
+    re.IGNORECASE,
+)
+
+_QUOTED_SPAN_RE = re.compile(
+    r"""(?:"[^"]+"|“[^”]+”|‘[^’]+’|(?<!\w)'[^']+'(?!\w))"""
+)
+
+_ENGLISH_CARRIER_RE = re.compile(
+    r"(?:^(?:how|what|what's|can|could|would|will|please|translate|help|i\b|do\s+you)\b"
+    r"|\b(?:in|into|to)\s+(?:english|vietnamese)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_pure_vietnamese_translate_request(user_text: str, category: ContentCategory) -> bool:
+    """Return True when a TRANSLATE turn is pure Vietnamese input (no English learner carrier sentence to grammar-check)."""
+    if category != ContentCategory.TRANSLATE:
+        return False
+    cleaned = (user_text or "").strip()
+    if not cleaned:
+        return False
+    unquoted = _QUOTED_SPAN_RE.sub(" ", cleaned).strip()
+    if not unquoted:
+        return bool(_VI_DIACRITIC_RE.search(cleaned))
+    if _ENGLISH_CARRIER_RE.search(unquoted):
+        return False
+    return bool(_VI_DIACRITIC_RE.search(unquoted))
+
 
 def classify_content_fast(text: str) -> RouteDecision | None:
     """Return a high-confidence routing decision in < 1ms, or None if ambiguous."""
