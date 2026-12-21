@@ -6,12 +6,20 @@ import asyncio
 from collections.abc import AsyncIterator
 import re
 
-from langs_graph.classifier.content_router import ContentCategory
-from langs_graph.schemas import CorrectionCardSchema, PedagogySchema
+from langs_graph.classifier.content_router import (
+    ContentCategory,
+    is_pure_vietnamese_translate_request,
+)
+from langs_graph.schemas import (
+    CorrectionCardSchema,
+    GrammarAuditSchema,
+    PedagogySchema,
+    ReplyCompanionSchema,
+)
 
 
 class MockDevAiClient:
-    """Simulates Qwen 14B-AWQ streaming + structured pedagogy without GPU."""
+    """Simulates Qwen 14B-AWQ streaming + structured specialist pedagogy without GPU."""
 
     def __init__(self, *, token_delay_s: float = 0.0) -> None:
         self._token_delay_s = token_delay_s
@@ -38,6 +46,48 @@ class MockDevAiClient:
             suffix = " " if i < len(words) - 1 else ""
             yield word + suffix
 
+    async def analyze_grammar(
+        self,
+        *,
+        user_text: str,
+        category: ContentCategory,
+        cefr_level: str,
+        history: list[dict[str, str]],
+    ) -> GrammarAuditSchema:
+        if is_pure_vietnamese_translate_request(user_text, category):
+            return GrammarAuditSchema(
+                diagnosis_note="Pure Vietnamese translation request.",
+                has_mistake=False,
+                correction_card=None,
+            )
+        self.llm_call_count += 1
+        correction = self._detect_learner_mistake(user_text, category)
+        return GrammarAuditSchema(
+            diagnosis_note="Mistake detected." if correction is not None else "Grammatically natural.",
+            has_mistake=correction is not None,
+            correction_card=correction,
+        )
+
+    async def generate_reply_companion(
+        self,
+        *,
+        user_text: str,
+        assistant_reply: str,
+        category: ContentCategory,
+        cefr_level: str,
+        history: list[dict[str, str]],
+    ) -> ReplyCompanionSchema:
+        cleaned_reply = (assistant_reply or "").strip()
+        if not cleaned_reply:
+            return ReplyCompanionSchema(vietnamese_hint="", suggested_replies=[])
+        self.llm_call_count += 1
+        hint = self._build_vietnamese_hint(cleaned_reply, category)
+        suggestions = self._build_suggestions(cleaned_reply, category)
+        return ReplyCompanionSchema(
+            vietnamese_hint=hint,
+            suggested_replies=suggestions,
+        )
+
     async def generate_pedagogy(
         self,
         *,
@@ -47,16 +97,26 @@ class MockDevAiClient:
         cefr_level: str,
         history: list[dict[str, str]],
     ) -> PedagogySchema:
-        self.llm_call_count += 1
-        effective_reply = assistant_reply.strip() or self._build_reply(user_text, category)
-        correction = self._detect_learner_mistake(user_text, category)
-        hint = self._build_vietnamese_hint(effective_reply, category)
-        suggestions = self._build_suggestions(category)
+        grammar, companion = await asyncio.gather(
+            self.analyze_grammar(
+                user_text=user_text,
+                category=category,
+                cefr_level=cefr_level,
+                history=history,
+            ),
+            self.generate_reply_companion(
+                user_text=user_text,
+                assistant_reply=assistant_reply,
+                category=category,
+                cefr_level=cefr_level,
+                history=history,
+            ),
+        )
         return PedagogySchema(
-            vietnamese_hint=hint,
-            has_mistake=correction is not None,
-            correction_card=correction,
-            suggested_replies=suggestions,
+            vietnamese_hint=companion.vietnamese_hint,
+            has_mistake=grammar.has_mistake,
+            correction_card=grammar.correction_card,
+            suggested_replies=companion.suggested_replies,
         )
 
     async def close(self) -> None:
@@ -85,9 +145,15 @@ class MockDevAiClient:
         return "That is really interesting! Could you tell me a little more about what happened next?"
 
     def _detect_learner_mistake(self, user_text: str, category: ContentCategory) -> CorrectionCardSchema | None:
+        lower = user_text.lower()
+        if re.search(r"\bhow\s+do\s+you\s+says\b", lower):
+            return CorrectionCardSchema(
+                original_text=user_text,
+                natural_text=re.sub(r"\bhow\s+do\s+you\s+says\b", "How do you say", user_text, flags=re.IGNORECASE),
+                explanation_vi="Sau trợ động từ 'do', động từ chính giữ nguyên mẫu 'say' (không thêm '-s').",
+            )
         if category != ContentCategory.DAILY_TALK:
             return None
-        lower = user_text.lower()
         if "yesterday" in lower and re.search(r"\bgo\b", lower):
             natural = re.sub(r"\bgo\b", "went", user_text, flags=re.IGNORECASE)
             if "coffee shop" in lower and "to a coffee shop" not in lower and "to the coffee shop" not in lower:
@@ -115,17 +181,27 @@ class MockDevAiClient:
     def _build_vietnamese_hint(self, assistant_reply: str, category: ContentCategory) -> str:
         if category == ContentCategory.TRANSLATE:
             return "Đây là bản dịch tiếng Anh tự nhiên cho câu bạn vừa yêu cầu."
-        if "coffee" in assistant_reply.lower():
+        lower = assistant_reply.lower()
+        if "coffee" in lower:
             return "Nghe thật thư giãn! Bạn đã gọi loại cà phê nào và có ngồi ở đó lâu không?"
-        if "good morning" in assistant_reply.lower():
+        if "good morning" in lower:
             return "Chào buổi sáng! Hôm nay mình rất ổn. Bạn dự định luyện tiếng Anh về chủ đề gì ngay bây giờ?"
+        if "reading" in lower or "videos" in lower:
+            return "Lựa chọn rất hay! Bạn thích đọc sách hay xem video hơn khi học?"
         return "Thật thú vị! Bạn có thể kể thêm một chút về chuyện đã xảy ra tiếp theo không?"
 
-    def _build_suggestions(self, category: ContentCategory) -> list[str]:
+    def _build_suggestions(self, assistant_reply: str, category: ContentCategory) -> list[str]:
         if category == ContentCategory.TRANSLATE:
             return [
                 "Can you give me a more casual way to say that?",
                 "How do I pronounce the key words in that sentence?",
+            ]
+        lower = assistant_reply.lower()
+        if "reading" in lower or "videos" in lower:
+            return [
+                "I prefer watching videos because they help my listening.",
+                "I like reading books more so I can learn new vocabulary.",
+                "Usually I combine both reading articles and watching short videos.",
             ]
         return [
             "I ordered an iced latte and chatted for an hour.",

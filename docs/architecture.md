@@ -1,6 +1,6 @@
 # Architecture — `langs`
 
-> **Living Architecture Document** — Last Updated: `2026-12-07`  
+> **Living Architecture Document** — Last Updated: `2026-12-21`  
 > High-level overview of system boundaries, module responsibilities, data/execution flows, and key contracts.
 
 ---
@@ -46,16 +46,16 @@ flowchart LR
 3. `JwtAuthInterceptor` validates the JWT signature and checks `TokenSessionCache` (Redis or in-memory TTL fallback) in `< 1ms`, rejecting revoked/invalid tokens with `UNAUTHENTICATED`.
 4. `TutorChatServicer` verifies conversation ownership, persists the user `Message`, loads up to the 8 most recent unblocked turns, and invokes `LangsTutorEngine.stream_text_turn`.
 5. `ai_graph` emits `READING`, runs **Layer 1 Input Guardrails** (`PROMPT_INJECTION_SYSTEM_PROBE`, `CYBERCRIME_ILLEGAL_ACT`, `NSFW_TOXIC_UNSAFE`, `SENSITIVE_PII` — distinguishing exploit requests from objective translation mentions) and **Layer 2 5-way Content Router** (`TRANSLATE`, `DAILY_TALK`, `LANGUAGE_QA`, `OFF_TOPIC_TASK`, `SENSITIVE_TOPIC`). Blocked inputs immediately return a static standard message at `0` 14B LLM tokens.
-6. Allowed inputs emit `THINKING` and fan out concurrently via `asyncio.create_task`:
-   - **Branch A:** Streams primary reply tokens live (guarded by **Layer 3 `OutputStreamGuard`**), then synthesizes sample WAV audio via bilingual `VieNeu-TTS` (`POST /v1/audio/speech`) and caches it in `AudioStore` (15-min hot RAM cache + MinIO/local disk).
-   - **Branch B:** Generates structured `PedagogySchema` (`vietnamese_hint`, `has_mistake`, `correction_card`, `suggested_replies`) via vLLM `xgrammar` guided JSON.
+6. Allowed inputs emit `THINKING` and execute in **2 causal stages** for maximum `TTFT` and pedagogical accuracy:
+   - **Stage 1 (Primary Reply Streaming — `100%` GPU Priority):** Streams primary reply tokens live (guarded by **Layer 3 `OutputStreamGuard`**; violations abort before Stage 2 at `0` pedagogy/TTS cost).
+   - **Stage 2 (Post-Reply Concurrent Fan-out):** Once `full_reply` finishes streaming, runs concurrently: (a) bilingual `VieNeu-TTS` (`POST /v1/audio/speech` on CPU) cached in `AudioStore` (15-min hot RAM cache + MinIO/local disk), (b) dedicated `Grammar Auditor` (`GrammarAuditSchema`, `temperature=0.0`, fast-skipping pure Vietnamese `TRANSLATE` turns), and (c) post-reply `Reply Companion` (`ReplyCompanionSchema`, `temperature=0.1`, translating the exact `full_reply` into `vietnamese_hint` and generating first-person learner `suggested_replies`).
 7. Blazor `ChatTurnStateReducer` applies each `ChatStreamEvent` to render `Reading...`/`Thinking...`, streaming text bubbles, TTS replay button, hidden-by-default Vietnamese hint toggle, `CorrectionCardView`, `PronunciationBadgeView`, and clickable `SuggestedRepliesBar`.
 
 ---
 
 ## 4. Key Architectural Decisions & Contracts
 
-- **Ultra-Low Latency Parallel Fan-out:** Primary reply streams immediately while structured pedagogy cards generate concurrently; history is capped at a sliding window of 8 messages so prompt tokens stay constant.
+- **Ultra-Low Latency Staged Specialist Fan-out:** Primary reply streams with dedicated `100%` GPU priority first, then CPU TTS and two focused vLLM `xgrammar` JSON calls (`Grammar Auditor` + `Reply Companion` grounded in `full_reply` and recent history) execute concurrently in a single continuous batch while the learner reads the bubble; history is capped at a sliding window of 8 messages so prompt tokens stay constant.
 - **No jQuery in Blazor:** Blazor manages DOM diffs via RenderTree; UI state updates use pure C# + Bootstrap 5 + minimal Vanilla JS interop (`scrollToBottom`, `playAudio`).
 - **Zero-Daemon Local Dev & Test Support:** Production targets PostgreSQL 16, Redis, MinIO, and Vast.ai RTX 3090; local/CI tests run cleanly with `sqlite+aiosqlite`, in-memory TTL cache, local disk audio store, and `MockDevAiClient`.
 

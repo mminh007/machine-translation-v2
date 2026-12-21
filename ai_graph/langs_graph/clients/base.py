@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Protocol
 
 from langs_graph.classifier.content_router import ContentCategory
-from langs_graph.schemas import PedagogySchema
+from langs_graph.schemas import GrammarAuditSchema, PedagogySchema, ReplyCompanionSchema
 
 
 class TutorLlmClient(Protocol):
@@ -20,6 +20,25 @@ class TutorLlmClient(Protocol):
         cefr_level: str,
         history: list[dict[str, str]],
     ) -> AsyncIterator[str]: ...
+
+    async def analyze_grammar(
+        self,
+        *,
+        user_text: str,
+        category: ContentCategory,
+        cefr_level: str,
+        history: list[dict[str, str]],
+    ) -> GrammarAuditSchema: ...
+
+    async def generate_reply_companion(
+        self,
+        *,
+        user_text: str,
+        assistant_reply: str,
+        category: ContentCategory,
+        cefr_level: str,
+        history: list[dict[str, str]],
+    ) -> ReplyCompanionSchema: ...
 
     async def generate_pedagogy(
         self,
